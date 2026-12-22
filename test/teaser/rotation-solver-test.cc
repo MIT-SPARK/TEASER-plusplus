@@ -20,6 +20,58 @@
 #include "teaser/registration.h"
 #include "test_utils.h"
 
+class QuatroNoiseBoundTest : public ::testing::Test {
+protected:
+  void checkResult(teaser::QuatroSolver& solver, bool reject_outliers) {
+    Eigen::Matrix<double, 3, Eigen::Dynamic> source(3, 12);
+    for (int point_index = 0; point_index < source.cols(); ++point_index) {
+      double angle = 0.4 * point_index;
+      source.col(point_index) << std::cos(angle), std::sin(angle), 0;
+    }
+    Eigen::Matrix<double, 3, Eigen::Dynamic> target = source;
+    Eigen::Matrix3d outlier_rotation =
+        Eigen::AngleAxisd(M_PI / 2, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+    target.rightCols(3) = outlier_rotation * source.rightCols(3);
+
+    Eigen::Matrix3d rotation;
+    Eigen::Matrix<bool, 1, Eigen::Dynamic> inliers(1, source.cols());
+    solver.solveForRotation(source, target, &rotation, &inliers);
+
+    double expected_yaw = reject_outliers ? 0 : std::atan2(3.0, 9.0);
+    Eigen::Matrix3d expected_rotation =
+        Eigen::AngleAxisd(expected_yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+    EXPECT_LT((rotation - expected_rotation).norm(), 1e-6);
+    for (int point_index = 0; point_index < inliers.cols(); ++point_index) {
+      EXPECT_EQ(inliers(point_index), !reject_outliers || point_index < 9);
+    }
+  }
+};
+
+TEST_F(QuatroNoiseBoundTest, IndependentInstances) {
+  teaser::GNCRotationSolver::Params params{1000, 1e-12, 1.4, 0.05};
+  teaser::QuatroSolver narrow_solver(params);
+  checkResult(narrow_solver, true);
+
+  params.noise_bound = 2.0;
+  teaser::QuatroSolver wide_solver(params);
+  checkResult(wide_solver, false);
+  checkResult(narrow_solver, true);
+}
+
+TEST_F(QuatroNoiseBoundTest, UpdatedParameters) {
+  teaser::GNCRotationSolver::Params params{1000, 1e-12, 1.4, 2.0};
+  teaser::QuatroSolver solver(params);
+  checkResult(solver, false);
+
+  params.noise_bound = 0.05;
+  solver.setParams(params);
+  checkResult(solver, true);
+
+  params.noise_bound = 2.0;
+  solver.setParams(params);
+  checkResult(solver, false);
+}
+
 TEST(RotationSolverTest, FGRRotation) {
   double ALLOWED_ROTATION_ERROR = 1e-5;
   // Problem 1: Identity
